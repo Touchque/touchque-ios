@@ -1,0 +1,7 @@
+# Weekly pull requests that move the pinned GitHub Actions (full commit SHAs) to their new releases.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

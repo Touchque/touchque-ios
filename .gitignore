@@ -1,0 +1,36 @@
+# OS files
+.DS_Store
+Thumbs.db
+
+# Swift Package Manager and Xcode
+.build/
+.swiftpm/
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+Example/DemoShop.xcodeproj/project.xcworkspace/
+
+# CocoaPods
+Pods/
+
+# Node (the example's demo backend has no dependencies)
+node_modules/
+
+# Local settings and secrets: APNs keys, certificates, provisioning profiles, Firebase files
+local.properties
+.env
+.env.*
+*.p8
+*.p12
+*.mobileprovision
+GoogleService-Info.plist
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+
+# Logs
+*.log

@@ -1,0 +1,109 @@
+name: test
+
+# The Swift package's tests on an iOS simulator, a device build, the example app,
+# the CocoaPods lint, and the version check a release tag (plain semver, no "v") must pass.
+# Every week: the live certificate chain of api.touchque.com still carries a pinned root key.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['*']
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Touchque.podspec, Touchque.version and CHANGELOG.md name the same version
+        run: |
+          podspec="$(sed -n "s/^ *s\.version *= *'\([^']*\)'.*/\1/p" Touchque.podspec)"
+          swift="$(sed -n 's/.*public static let version = "\([^"]*\)".*/\1/p' Sources/Touchque/Touchque.swift)"
+          echo "Touchque.podspec: $podspec, Touchque.version: $swift"
+          [ -n "$podspec" ] && [ "$podspec" = "$swift" ] || { echo "::error::The podspec and Touchque.version differ"; exit 1; }
+          grep -qF "## [$podspec]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no ## [$podspec] section"; exit 1; }
+      # A tag is installable the moment it exists: this only reports a wrong one. Tags are made after the checks pass.
+      - name: A release tag names that version, and the CHANGELOG dates it
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          version="$(sed -n "s/^ *s\.version *= *'\([^']*\)'.*/\1/p" Touchque.podspec)"
+          [ "$tag" = "$version" ] || { echo "::error::Tag $tag is not the podspec version $version (tags are plain semver: 1.2.3, no v)"; exit 1; }
+          grep -qE "^## \[${version//./\\.}\] — [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no dated '## [$version] — YYYY-MM-DD' heading"; exit 1; }
+
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The newest iPhone the runner's Xcode has, so a runner image update does not break a hard-coded name.
+      - name: Pick a simulator
+        id: sim
+        run: |
+          udid="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [(runtime, d) for runtime, ds in devices.items() if ".iOS-" in runtime for d in ds if d["name"].startswith("iPhone")]
+          version = lambda p: [int(x) for x in p[0].rsplit(".iOS-", 1)[1].split("-")]
+          print(max(phones, key=version)[1]["udid"])
+          ')"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - run: xcodebuild -version
+      - name: Tests (the fixtures, socket encryption, TLS pins, resilience, the bridge)
+        run: xcodebuild test -scheme Touchque-Package -destination "id=${{ steps.sim.outputs.udid }}" CODE_SIGNING_ALLOWED=NO
+      - name: Device build (Release, complete strict concurrency)
+        run: xcodebuild build -scheme Touchque-Package -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO 'OTHER_SWIFT_FLAGS=$(inherited) -strict-concurrency=complete'
+      - name: Example app
+        run: xcodebuild build -project Example/DemoShop.xcodeproj -scheme DemoShop -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+
+  pod-lint:
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    env:
+      LANG: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pod --version
+      - run: pod lib lint Touchque.podspec
+
+  # The pins in fixtures/mobile-tls-pins.json (the same as TQPinnedTrust's): fails when the
+  # chain api.touchque.com serves carries none of them, so the pins can change before the certificate does.
+  live-pins:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The live chain of api.touchque.com carries a pinned key
+        run: |
+          node --input-type=module -e '
+            import crypto from "node:crypto"; import fs from "node:fs"; import tls from "node:tls";
+            const file = "fixtures/mobile-tls-pins.json";
+            const pins = new Map(JSON.parse(fs.readFileSync(file, "utf8")).pins.map((p) => [p.spkiSha256, p.name]));
+            const host = "api.touchque.com";
+            const socket = tls.connect({ host, port: 443, servername: host }, () => {
+              const seen = new Set(); const chain = [];
+              for (let c = socket.getPeerCertificate(true); c && c.raw && !seen.has(c.fingerprint256); c = c.issuerCertificate) {
+                seen.add(c.fingerprint256);
+                const spki = new crypto.X509Certificate(c.raw).publicKey.export({ type: "spki", format: "der" });
+                chain.push([c.subject?.CN, crypto.createHash("sha256").update(spki).digest("base64")]);
+              }
+              socket.end();
+              for (const [cn, h] of chain) console.log(`${pins.has(h) ? "pinned " + pins.get(h) + ":" : "       "} ${cn} ${h}`);
+              if (!chain.some(([, h]) => pins.has(h))) { console.log(`::error::No key of ${file} in the ${host} chain: update the pins before the certificate changes.`); process.exit(1); }
+            });
+            socket.on("error", (e) => { console.log(`::error::${host}: ${e.code || e.message}`); process.exit(1); });
+          '
