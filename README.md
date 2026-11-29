@@ -177,7 +177,7 @@ without a push. To reach a closed or backgrounded app, a push wakes it. There
 are two ways, chosen per workspace:
 
 - **Touchque sends the push** with your APNs key. Add the key (.p8) in the
-  dashboard (**Customer products → Mobile SDK**) or with `PUT /mobile/settings`:
+  dashboard (**Mobile SDK** page) or with `PUT /mobile/settings`:
 
   ```http
   PUT /mobile/settings
