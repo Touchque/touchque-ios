@@ -41,6 +41,30 @@ final class VectorTests: XCTestCase {
         }
     }
 
+    func testCallBucketFromLooks() throws {
+        let v = try fixture("vishing-shield-vectors.json")
+        let callState = try XCTUnwrap(v["callState"] as? [String: Any])
+        XCTAssertEqual(callState["windowSeconds"] as? Int, Int(VishingShield.recentCallWindow))
+        let cases = try XCTUnwrap(callState["cases"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let name = "\(c["name"] ?? "")"
+            let looks = try XCTUnwrap(c["looks"] as? [[String: Any]])
+            let expected = try XCTUnwrap(c["expected"] as? [String: Any])
+            var memory = VishingShield.CallMemory()
+            for look in looks {
+                memory.look(active: try XCTUnwrap(look["active"] as? Bool), at: try XCTUnwrap(look["at"] as? NSNumber).doubleValue)
+            }
+            let last = try XCTUnwrap(looks.last)
+            let state = memory.callState(active: try XCTUnwrap(last["active"] as? Bool), at: try XCTUnwrap(last["at"] as? NSNumber).doubleValue)
+            XCTAssertEqual(state.rawValue, expected["call"] as? String, name)
+            XCTAssertEqual(memory.lastEndedAt, (expected["endedAt"] as? NSNumber)?.doubleValue, name)
+        }
+        var legacy = VishingShield.CallMemory(wasActive: true)
+        XCTAssertNil(legacy.look(active: false, at: 1000))
+        XCTAssertEqual(legacy.callState(active: false, at: 1000), .none)
+    }
+
     func testOfflineKeyCodesAndTotp() throws {
         let v = try fixture("offline-sign-vectors.json")
         let dk = try XCTUnwrap(v["deviceKey"] as? [String: Any])

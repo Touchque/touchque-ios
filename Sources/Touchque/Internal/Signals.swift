@@ -36,6 +36,43 @@ enum VishingShield {
         var isLiveRisk: Bool { call == .active || capture == .on || remote == .on }
     }
 
+    /// What the app remembers about calls. Same rule as the server's `callStateFromLooks`
+    /// (shared vectors, "callState"): a suspended app does not see a call end, so when it next
+    /// looks and the call is gone, the end is dated to the last look that still saw the call,
+    /// never to the wake-up. Otherwise a call from hours ago reads as "recent" right after the
+    /// app opens. While a call is on and the app runs, it looks every few seconds.
+    struct CallMemory: Equatable {
+        var wasActive = false
+        /// Last moment a connected call was seen (Unix seconds)
+        var lastSeenActiveAt: TimeInterval?
+        /// Stored end of the last call (Unix seconds)
+        var lastEndedAt: TimeInterval?
+
+        /// One look at the call state. Returns the end it recorded, if this look saw a call gone.
+        @discardableResult
+        mutating func look(active: Bool, at now: TimeInterval) -> TimeInterval? {
+            if active {
+                wasActive = true
+                lastSeenActiveAt = now
+                return nil
+            }
+            guard wasActive else { return nil }
+            wasActive = false
+            // A flag left by an older build has no time: when that call ended is unknown, so no end is recorded.
+            guard let seen = lastSeenActiveAt else { return nil }
+            lastEndedAt = seen
+            return seen
+        }
+
+        /// The call bucket at `now`
+        func callState(active: Bool, at now: TimeInterval, window: TimeInterval = recentCallWindow) -> CallState {
+            if active { return .active }
+            guard let ended = lastEndedAt else { return .none }
+            let since = now - ended
+            return since >= 0 && since <= window ? .recent : .none
+        }
+    }
+
     static func ctxMessage(requestId: String, ctx: String) -> String {
         ["touchque-ctx:v1", requestId, ctx].joined(separator: "\n")
     }
@@ -133,40 +170,85 @@ final class TQCoachingSignals: NSObject, CXCallObserverDelegate {
     private let defaults = UserDefaults.standard
     private let lastEndedKey = "com.touchque.sdk.last_call_ended_at"
     private let wasActiveKey = "com.touchque.sdk.call_was_active"
+    private let lastSeenActiveKey = "com.touchque.sdk.call_last_seen_active_at"
+    private let heartbeatInterval: TimeInterval = 15
+    private var heartbeat: Timer?
     private var started = false
+    /// Looks come from the main queue and from approval code: one read-modify-write at a time.
+    private let lock = NSLock()
 
     func start() {
         guard !started else { return }
         started = true
         observer.setDelegate(self, queue: nil)
+        // The last look before iOS suspends the app, and the first after it resumes.
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.refresh()
+            }
+        }
         refresh()
     }
 
     var isCallActive: Bool { observer.calls.contains { !$0.hasEnded && $0.hasConnected } }
 
-    var lastCallEndedAt: Date? {
-        let t = defaults.double(forKey: lastEndedKey)
-        return t > 0 ? Date(timeIntervalSince1970: t) : nil
-    }
+    var lastCallEndedAt: Date? { memory.lastEndedAt.map { Date(timeIntervalSince1970: $0) } }
 
     /// `setDelegate(self, queue: nil)`: called on the main queue.
     nonisolated func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
         MainActor.assumeIsolated { _ = refresh() }
     }
 
-    /// iOS does not wake a suspended app when a call ends, so the last "call
-    /// seen" is kept and its end counted the next time anyone looks.
+    private var memory: VishingShield.CallMemory {
+        get {
+            let seen = defaults.double(forKey: lastSeenActiveKey)
+            let ended = defaults.double(forKey: lastEndedKey)
+            return VishingShield.CallMemory(
+                wasActive: defaults.bool(forKey: wasActiveKey),
+                lastSeenActiveAt: seen > 0 ? seen : nil,
+                lastEndedAt: ended > 0 ? ended : nil
+            )
+        }
+        set {
+            defaults.set(newValue.wasActive, forKey: wasActiveKey)
+            if let seen = newValue.lastSeenActiveAt { defaults.set(seen, forKey: lastSeenActiveKey) } else { defaults.removeObject(forKey: lastSeenActiveKey) }
+            if let ended = newValue.lastEndedAt { defaults.set(ended, forKey: lastEndedKey) } else { defaults.removeObject(forKey: lastEndedKey) }
+        }
+    }
+
+    /// iOS does not wake a suspended app when a call ends: the last moment a
+    /// call was seen is kept, and its end is dated to that moment the next
+    /// time anyone looks (VishingShield.CallMemory).
     @discardableResult
-    func refresh() -> Bool {
+    func refresh(now: Date = Date()) -> Bool {
         let active = isCallActive
-        if active {
-            if !defaults.bool(forKey: wasActiveKey) { defaults.set(true, forKey: wasActiveKey) }
-        } else if defaults.bool(forKey: wasActiveKey) {
-            defaults.set(false, forKey: wasActiveKey)
-            defaults.set(Date().timeIntervalSince1970, forKey: lastEndedKey)
+        lock.lock()
+        var m = memory
+        let ended = m.look(active: active, at: now.timeIntervalSince1970)
+        memory = m
+        lock.unlock()
+        setHeartbeat(on: active)
+        // An end that falls outside the window is an old call seen gone on wake-up: nothing to ask about.
+        if let ended, now.timeIntervalSince1970 - ended <= VishingShield.recentCallWindow {
             NotificationCenter.default.post(name: Self.callEnded, object: nil)
         }
         return active
+    }
+
+    /// While a call is on and the app runs, keep its last-seen time fresh; a suspended app's timer stops with it.
+    private func setHeartbeat(on: Bool) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.setHeartbeat(on: on) }
+            return
+        }
+        if on, heartbeat == nil {
+            heartbeat = Timer.scheduledTimer(withTimeInterval: heartbeatInterval, repeats: true) { [weak self] _ in
+                self?.refresh()
+            }
+        } else if !on {
+            heartbeat?.invalidate()
+            heartbeat = nil
+        }
     }
 
     func snapshot(now: Date = Date()) -> VishingShield.Context {
@@ -177,15 +259,8 @@ final class TQCoachingSignals: NSObject, CXCallObserverDelegate {
             return VishingShield.Context(call: simulated, capture: captureState(), remote: .na)
         }
         #endif
-        let active = refresh()
-        let call: VishingShield.CallState
-        if active {
-            call = .active
-        } else if let ended = lastCallEndedAt, now.timeIntervalSince(ended) >= 0, now.timeIntervalSince(ended) <= VishingShield.recentCallWindow {
-            call = .recent
-        } else {
-            call = .none
-        }
+        let active = refresh(now: now)
+        let call = memory.callState(active: active, at: now.timeIntervalSince1970)
         // iOS has no third-party remote-control API: remote is always "na".
         return VishingShield.Context(call: call, capture: captureState(), remote: .na)
     }
