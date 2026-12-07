@@ -184,7 +184,7 @@ final class TQCoachingSignals: NSObject, CXCallObserverDelegate {
         // The last look before iOS suspends the app, and the first after it resumes.
         for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.refresh()
+                MainActor.assumeIsolated { _ = self?.refresh() }
             }
         }
         refresh()
@@ -236,14 +236,11 @@ final class TQCoachingSignals: NSObject, CXCallObserverDelegate {
     }
 
     /// While a call is on and the app runs, keep its last-seen time fresh; a suspended app's timer stops with it.
+    /// The timer is scheduled on the main run loop, so it fires on the main thread.
     private func setHeartbeat(on: Bool) {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.setHeartbeat(on: on) }
-            return
-        }
         if on, heartbeat == nil {
             heartbeat = Timer.scheduledTimer(withTimeInterval: heartbeatInterval, repeats: true) { [weak self] _ in
-                self?.refresh()
+                MainActor.assumeIsolated { _ = self?.refresh() }
             }
         } else if !on {
             heartbeat?.invalidate()
