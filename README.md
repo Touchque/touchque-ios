@@ -36,14 +36,14 @@ Source: https://github.com/Touchque/touchque-ios
 
 In Xcode: **File → Add Package Dependencies…**, enter
 `https://github.com/Touchque/touchque-ios.git`, choose **Up to Next Major
-Version** from `1.0.1`, and add the `Touchque` and `TouchqueUI` products to
+Version** from `1.0.0`, and add the `Touchque` and `TouchqueUI` products to
 your app target.
 
 In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Touchque/touchque-ios.git", from: "1.0.1"),
+    .package(url: "https://github.com/Touchque/touchque-ios.git", from: "1.0.0"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: [
@@ -59,7 +59,7 @@ Swift Package Manager records the commit of the version it resolved in
 ### CocoaPods
 
 ```ruby
-pod 'Touchque', :git => 'https://github.com/Touchque/touchque-ios.git', :tag => '1.0.1'
+pod 'Touchque', :git => 'https://github.com/Touchque/touchque-ios.git', :tag => '1.0.0'
 ```
 
 CocoaPods builds the same code as **one module**, `Touchque`: `import Touchque`

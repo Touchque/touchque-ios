@@ -3,10 +3,10 @@
 # the same: Core = Touchque, UI = TouchqueUI, Bridge = TouchqueBridge, built
 # here as one module, Touchque.
 #
-#   pod 'Touchque', :git => 'https://github.com/Touchque/touchque-ios.git', :tag => '1.0.1'
+#   pod 'Touchque', :git => 'https://github.com/Touchque/touchque-ios.git', :tag => '1.0.0'
 Pod::Spec.new do |s|
   s.name = 'Touchque'
-  s.version = '1.0.1'
+  s.version = '1.0.0'
   s.summary = 'Your own app approves for your users: end-to-end encrypted, Secure Enclave signed approvals.'
   s.description = <<~DESC
     Touchque Mobile SDK: your app becomes the approver of your users (white-label).

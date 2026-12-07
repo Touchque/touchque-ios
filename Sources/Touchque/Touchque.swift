@@ -60,7 +60,7 @@ public struct TouchqueConfiguration: Sendable {
 @MainActor
 public final class Touchque: ObservableObject {
     public static let shared = Touchque()
-    public static let version = "1.0.1"
+    public static let version = "1.0.0"
 
     /// The user this app approves for; nil before `enroll` (or after the
     /// enrollment was replaced, removed by your backend, or `unenroll`).

@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.1] — 2026-12-07
+## [Unreleased]
 
 ### Fixed
 - **No false "call just ended":** a call that ended while the app was suspended is dated to the last moment the SDK saw it going on, not to the moment the app woke up. Before, any call the SDK had once seen read as `recent` for ten minutes after the next launch or return to the foreground, so a later approval with no call at all was moved to a passkey or made provisional. While a call is on and the app runs, the SDK looks every 15 s and when the app goes to the background. Shared vectors: `callState` in `sdks/fixtures/vishing-shield-vectors.json`.
